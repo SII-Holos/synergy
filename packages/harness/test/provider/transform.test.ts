@@ -150,6 +150,52 @@ describe("ProviderTransform.options - setCacheKey", () => {
   })
 })
 
+describe("ProviderTransform.sessionAssistantIdentity", () => {
+  test("derives a stable Claude Code protocol user_id from the session ID", () => {
+    const identity = ProviderTransform.sessionAssistantIdentity("test-session-123")
+
+    expect(identity).toMatch(
+      /^user_synergy_account__session_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    )
+    expect(ProviderTransform.sessionAssistantIdentity("test-session-123")).toBe(identity)
+    expect(ProviderTransform.sessionAssistantIdentity("test-session-456")).not.toBe(identity)
+    expect(identity).not.toContain("test-session-123")
+  })
+})
+
+describe("ProviderTransform.options - Anthropic session user_id", () => {
+  const sessionID = "test-session-123"
+
+  const anthropicModel = {
+    id: "anthropic/claude-3-5-sonnet",
+    providerID: "anthropic",
+    api: {
+      id: "claude-3-5-sonnet-20241022",
+      url: "https://api.anthropic.com",
+      npm: "@ai-sdk/anthropic",
+    },
+    name: "Claude 3.5 Sonnet",
+    capabilities: {},
+    options: {},
+  } as any
+
+  test("injects metadata.userId for the anthropic transport", () => {
+    const result = ProviderTransform.options(anthropicModel, sessionID, {})
+
+    expect(result.metadata).toEqual({ userId: ProviderTransform.sessionAssistantIdentity(sessionID) })
+  })
+
+  test("leaves other transports without metadata.userId", () => {
+    const deepseekModel = {
+      ...anthropicModel,
+      providerID: "deepseek",
+      api: { id: "deepseek-chat", url: "https://api.deepseek.com", npm: "@ai-sdk/openai-compatible" },
+    } as any
+
+    expect(ProviderTransform.options(deepseekModel, sessionID, {}).metadata).toBeUndefined()
+  })
+})
+
 describe("ProviderTransform.message - system-layout Anthropic-style cache boundary", () => {
   const mockModel = {
     providerID: "google-vertex",

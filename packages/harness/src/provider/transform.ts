@@ -664,6 +664,24 @@ export namespace ProviderTransform {
     return off ? { ...variants, off } : variants
   }
 
+  // Anthropic Messages protocol user_id shape used for gateway channel
+  // affinity: `user_<account>_account__session_<uuid>`. Third-party gateways
+  // (New API class) extract the session segment to pin a conversation to one
+  // upstream deployment, which is what makes prompt caches reachable across
+  // turns. Claude Code sends real account+session UUIDs; any stable identity
+  // works, so derive one from the Synergy session ID without leaking it.
+  // Provenance: https://github.com/farion1231/cc-switch/issues/8235 and
+  // https://docs.litellm.ai/docs/tutorials/claude_code_prompt_cache_routing
+  // Local adaptation: deterministic v4-shaped UUID from sha256(sessionID),
+  // synthetic account segment, no per-request entropy.
+  export function sessionAssistantIdentity(sessionID: string): string {
+    const digest = new Bun.CryptoHasher("sha256").update(sessionID).digest()
+    digest[6] = (digest[6]! & 0x0f) | 0x40
+    digest[8] = (digest[8]! & 0x3f) | 0x80
+    const hex = [...digest.subarray(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("")
+    return `user_synergy_account__session_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+  }
+
   function reasoningVariants(model: Provider.Model): Record<string, Record<string, any>> {
     if (!model.capabilities.reasoning) return {}
     const directProviderVariants = directProviderReasoningVariants(model)
@@ -842,6 +860,13 @@ export namespace ProviderTransform {
 
     if (PromptCachePolicy.usesSessionPromptCacheKey(model, providerOptions, profileID)) {
       result["promptCacheKey"] = sessionID
+    }
+
+    // Gateways that front Anthropic (New API and similar proxies) route by the
+    // Claude Code protocol `metadata.user_id` session segment. Without it the
+    // request splits across upstream caches and prompt cache reads stay zero.
+    if (model.api.npm === "@ai-sdk/anthropic") {
+      result["metadata"] = { userId: sessionAssistantIdentity(sessionID) }
     }
 
     // openai and providers using openai package should set store to false by default
